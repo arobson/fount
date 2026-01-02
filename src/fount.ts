@@ -1,36 +1,38 @@
-const ValueSet = require('./valueset')
-const util = require('./utility')
+import ValueSet from './valueset'
+import { getContainerName, getKey } from './utility'
 
 class Fount {
+  private containers: Map<string, ValueSet>
+
   constructor () {
     this.containers = new Map()
   }
 
-  get namespaces () {
+  get namespaces (): IterableIterator<string> {
     return this.containers.keys()
   }
 
-  cacheScope (namespace, key, value, scopeName) {
+  cacheScope (namespace: string, key: string, value: any, scopeName: string): void {
     this.register(namespace, key, value)
     const container = this.containers.get(namespace)
-    container.cache(key, value, scopeName)
+    container?.cache(key, value, scopeName)
   }
 
-  canResolve (namespace, dependencies, scopeName) {
+  canResolve (namespace: string, dependencies: string | string[], scopeName?: string): boolean {
     return this.getMissingDependencies(namespace, dependencies, scopeName).length === 0
   }
 
-  drop (namespace, key) {
+  drop (namespace: string, key: string): void {
     const container = this.containers.get(namespace)
     if (container) {
       container.purgeDefinition(key)
     }
   }
 
-  getMissingDependencies (namespace, dependencies, scopeName) {
-    const dependencyList = [].concat(dependencies)
-    return dependencyList.reduce((acc, key) => {
-      const keyList = [].concat(key)
+  getMissingDependencies (namespace: string, dependencies: string | string[], scopeName?: string): string[] {
+    const dependencyList = ([] as string[]).concat(dependencies as string[])
+    return dependencyList.reduce((acc: string[], key: string) => {
+      const keyList = ([] as string[]).concat(key as string)
       keyList.forEach((k) => {
         this.pushMissingKey(namespace, k, acc)
       })
@@ -38,25 +40,23 @@ class Fount {
     }, [])
   }
 
-  keys (namespace) {
+  keys (namespace: string): IterableIterator<string> | string[] {
     const container = this.containers.get(namespace)
     if (container) {
       return container.keys
-    } else {
-      return []
     }
+    return []
   }
 
-  scopes (namespace) {
+  scopes (namespace: string): IterableIterator<string> | string[] {
     const container = this.containers.get(namespace)
     if (container) {
       return container.scopes
-    } else {
-      return []
     }
+    return []
   }
 
-  purge (namespace) {
+  purge (namespace: string): void {
     const container = this.containers.get(namespace)
     if (container) {
       container.purgeAll()
@@ -64,32 +64,32 @@ class Fount {
     }
   }
 
-  purgeAll () {
+  purgeAll (): void {
     this.containers.clear()
   }
 
-  purgeScope (namespace, scopeName) {
+  purgeScope (namespace: string, scopeName: string): void {
     const container = this.containers.get(namespace)
     if (container) {
       container.purgeScope(scopeName)
     }
   }
 
-  purgeScopes (namespace) {
+  purgeScopes (namespace: string): void {
     const container = this.containers.get(namespace)
     if (container) {
       container.purgeScope()
     }
   }
 
-  pushMissingKey (namespace, key, acc) {
+  pushMissingKey (namespace: string, key: string, acc: string[]): string[] {
     const originalKey = key
     const parts = key.split(/[._]/)
     let containerName = namespace
     let keyName = key
     if (parts.length > 1) {
-      containerName = util.getContainerName(namespace, parts)
-      keyName = util.getKey(parts)
+      containerName = getContainerName(namespace, parts)
+      keyName = getKey(parts)
     }
     const container = this.containers.get(containerName)
     if (!container || !container.hasKey(keyName)) {
@@ -98,7 +98,7 @@ class Fount {
     return acc
   }
 
-  register (namespace, key, value) {
+  register (namespace: string, key: string, value: any): void {
     const container = this.containers.get(namespace) || new ValueSet()
     if (!this.containers.has(namespace)) {
       this.containers.set(namespace, container)
@@ -106,21 +106,20 @@ class Fount {
     container.define(key, value)
   }
 
-  resolve (namespace, key, scopeName = 'default') {
+  resolve (namespace: string, key: string, scopeName: string = 'default'): any {
     const parts = key.split(/[._]/)
     let containerName = namespace
     let keyName = key
     if (parts.length > 1) {
-      containerName = util.getContainerName(namespace, parts)
-      keyName = util.getKey(parts)
+      containerName = getContainerName(namespace, parts)
+      keyName = getKey(parts)
     }
     const container = this.containers.get(containerName)
     if (container) {
       return container.resolve(keyName, scopeName)
-    } else {
-      return undefined
     }
+    return undefined
   }
 }
 
-module.exports = Fount
+export = Fount

@@ -1,26 +1,26 @@
 /* eslint camelcase: 0 */
-require('./setup')
-const fount = require('../src/index.js')
+import './setup'
+import fount from '../dist/index.js'
 
 describe('Injecting', function () {
   let aObj = { value: 1 }
   let b = new Promise((resolve) => {
     resolve(2)
   })
-  var c = function (a, b) {
+  let c = function (a, b) {
     return a.value + b
   }
-  var dObj = { value: 5 }
+  let dObj = { value: 5 }
   /* eslint-disable no-unused-vars */
-  var d = function () {
+  let d = function () {
     return dObj
   }
   /* eslint-enable no-unused-vars */
-  var e = function (c, d) {
+  let e = function (c, d) {
     return c * d.value
   }
 
-  before(function () {
+  beforeAll(function () {
     aObj = { value: 1 }
     b = new Promise((resolve) => {
       resolve(2)
@@ -42,176 +42,177 @@ describe('Injecting', function () {
 
     fount.register('aStatic', aObj)
     fount.register('bStatic', b)
-    fount.register('cStatic', [ 'aStatic', 'bStatic' ], c)
+    fount.register('cStatic', ['aStatic', 'bStatic'], c)
     fount.register('dStatic', dObj)
-    fount.register('eStatic', [ 'cStatic', 'dStatic' ], e)
+    fount.register('eStatic', ['cStatic', 'dStatic'], e)
 
     fount.register('aScoped', aObj, 'scoped')
     fount.register('bScoped', b, 'scoped')
-    fount.register('cScoped', [ 'aScoped', 'bScoped' ], c, 'scoped')
+    fount.register('cScoped', ['aScoped', 'bScoped'], c, 'scoped')
     fount.register('dScoped', dObj, 'scoped')
-    fount.register('eScoped', [ 'cScoped', 'dScoped' ], e, 'scoped')
+    fount.register('eScoped', ['cScoped', 'dScoped'], e, 'scoped')
 
     fount.register('aFactory', aObj, 'factory')
     fount.register('bFactory', b, 'factory')
-    fount.register('cFactory', [ 'aFactory', 'bFactory' ], c, 'factory')
+    fount.register('cFactory', ['aFactory', 'bFactory'], c, 'factory')
     fount.register('dFactory', dObj, 'factory')
-    fount.register('eFactory', [ 'cFactory', 'dFactory' ], e, 'factory')
+    fount.register('eFactory', ['cFactory', 'dFactory'], e, 'factory')
   })
 
   describe('with static dependencies', function () {
     describe('when resolving', function () {
-      var result
-      before(function () {
-        return fount.inject([ 'eStatic' ], function (e) {
+      let result
+      beforeAll(function () {
+        return fount.inject(['eStatic'], function (e) {
           result = e
         })
       })
 
       it('should resolve to 15', function () {
-        result.should.equal(15)
+        expect(result).toBe(15)
       })
     })
 
     describe('after changing a dependency', function () {
-      var result
-      before(function () {
+      let result
+      beforeAll(function () {
         aObj.value = 2
         dObj.value = 10
-        return fount.inject([ 'eStatic' ], function (e) {
+        return fount.inject(['eStatic'], function (e) {
           result = e
         })
       })
 
       it('should not change', function () {
-        result.should.equal(15)
+        expect(result).toBe(15)
       })
     })
   })
 
   describe('with scoped dependencies', function () {
     describe('when injecting from default scope', function () {
-      var result
-      before(function () {
+      let result
+      beforeAll(function () {
         aObj.value = 1
         dObj.value = 5
-        return fount.inject([ 'eScoped' ], function (e) {
+        return fount.inject(['eScoped'], function (e) {
           result = e
         })
       })
 
       it('should resolve correctly', function () {
-        result.should.equal(15)
+        expect(result).toBe(15)
       })
     })
 
     describe('when injecting from custom scope', function () {
-      var result
-      before(function () {
+      let result
+      beforeAll(function () {
         aObj.value = 2
         dObj.value = 10
-        return fount.inject([ 'eScoped' ], function (e) {
+        return fount.inject(['eScoped'], function (e) {
           result = e
         }, 'custom')
       })
 
       it('should produce an independent result', function () {
-        result.should.equal(40)
+        expect(result).toBe(40)
       })
     })
 
     describe('when injecting from default scope after change', function () {
-      var result
-      before(function () {
-        return fount.inject([ 'eScoped' ], function (e) {
+      let result
+      beforeAll(function () {
+        return fount.inject(['eScoped'], function (e) {
           result = e
         })
       })
 
       it('should produce original scoped result', function () {
-        result.should.equal(15)
+        expect(result).toBe(15)
       })
     })
 
     describe('when injecting from more than one container', function () {
-      var result
-      before(function () {
+      let result
+      beforeAll(function () {
         fount.register('doggie.question', 'Who\'s a good boy?')
         fount.register('owner.praise', 'YOU are!')
-        return fount.inject([ 'doggie.question', 'owner.praise' ], function (dq, op) {
+        return fount.inject(['doggie.question', 'owner.praise'], function (dq, op) {
           result = dq + ' ' + op
         })
       })
 
       it('should correctly inject dependencies', function () {
-        result.should.equal('Who\'s a good boy? YOU are!')
+        expect(result).toBe('Who\'s a good boy? YOU are!')
       })
     })
 
     describe('when injecting from complex namespaces', function () {
-      var result
-      before(function () {
+      let result
+      beforeAll(function () {
         fount.register('one.two.three', 123)
         fount.register('one.two.five', 125)
-        return fount.inject([ 'one.two.three', 'one.two.five' ], function (x, y) {
+        return fount.inject(['one.two.three', 'one.two.five'], function (x, y) {
           result = x + y
         })
       })
 
       it('should correctly inject dependencies', function () {
-        result.should.equal(248)
+        expect(result).toBe(248)
       })
     })
   })
 
   describe('with factory dependencies', function () {
     describe('when injecting factory', function () {
-      var result
-      before(function () {
+      let result
+      beforeAll(function () {
         aObj.value = 1
         dObj.value = 5
-        return fount.inject([ 'eFactory' ], function (e) {
+        return fount.inject(['eFactory'], function (e) {
           result = e
         })
       })
 
       it('should resolve correclty', function () {
-        result.should.equal(15)
+        expect(result).toBe(15)
       })
     })
 
     describe('when injecting factory', function () {
-      var result
-      before(function () {
+      let result
+      beforeAll(function () {
         aObj.value = 2
         dObj.value = 5
-        return fount.inject([ 'eFactory' ], function (e) {
+        return fount.inject(['eFactory'], function (e) {
           result = e
         })
       })
 
       it('should resolve to reflect changes in dependencies', function () {
-        result.should.equal(20)
+        expect(result).toBe(20)
       })
     })
 
     describe('when injecting from multiple containers', function () {
-      before(function () {
+      beforeAll(function () {
         fount.register('three.a', 3)
         fount('three').register('b', 4)
         fount.register('four.c', 5)
       })
 
-      it('should resolve to correct values', function () {
-        fount.inject([ 'three.a', 'three.b', 'four.c' ], function (x, y, z) {
+      it('should resolve to correct values', async function () {
+        const resolved = await fount.inject(['three.a', 'three.b', 'four.c'], function (x, y, z) {
           return x + y + z
-        }).should.eventually.eql(12)
+        })
+        expect(resolved).toEqual(12)
       })
     })
   })
 
   describe('when injecting without dependency array', function () {
-    before(function () {
+    beforeAll(function () {
       fount.purgeAll()
       fount.register('one', 1)
       fount.register('two', function () {
@@ -221,30 +222,31 @@ describe('Injecting', function () {
     })
 
     describe('with a dependency of each type', function () {
-      var results
-      before(function () {
+      let results
+      beforeAll(function () {
         return fount.inject(function (one, two, three) {
-          results = [ one, two, three ]
+          results = [one, two, three]
         })
       })
 
       it('should return array of correct values', function () {
-        results.should.eql([ 1, 2, 3 ])
+        expect(results).toEqual([1, 2, 3])
       })
     })
 
     describe('when resolving across multiple containers', function () {
-      before(function () {
+      beforeAll(function () {
         fount.register('three.a', 3)
         fount('three').register('b', 4)
         fount('three').register('c', 4.5)
         fount.register('four.c', 5)
       })
 
-      it('should resolve correct values', function () {
-        fount.inject(function (three_a, three_b, four_c) {
+      it('should resolve correct values', async function () {
+        const resolved = await fount.inject(function (three_a, three_b, four_c) {
           return three_a + three_b + four_c
-        }).should.eventually.eql(12)
+        })
+        expect(resolved).toEqual(12)
       })
     })
   })

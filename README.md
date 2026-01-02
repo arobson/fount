@@ -37,7 +37,7 @@ Fount supports multiple containers. If you don't specify one when making calls, 
 
 You can use a named container in two ways:
 
- * pass the container name in parenthesis before making the call (all commands)
+ * pass the container name in parenthesis beforeEach making the call (all commands)
  * use period delimited namespaces in your key names (all commands except purge)
 
 ```javascript
