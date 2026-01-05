@@ -1,5 +1,8 @@
 .PHONY: test release
 
+build:
+	npm run build
+
 test:
 	npm test
 

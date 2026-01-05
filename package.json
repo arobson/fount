@@ -4,6 +4,7 @@
   "description": "A source from which dependencies flow",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
+  "type": "module",
   "exports": {
     ".": {
       "require": "./dist/index.js",
@@ -17,8 +18,8 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "lint": "semistandard --ext .js,.ts",
-    "lint-fix": "semistandard --fix",
+    "lint": "semistandard --ext .ts",
+    "lint-fix": "semistandard --ext .ts --fix",
     "pretest": "npm run lint && npm run build",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -41,11 +42,12 @@
   },
   "homepage": "https://github.com/arobson/fount",
   "engines": {
-    "node": ">=18"
+    "node": ">=22"
   },
   "dependencies": {
     "debug": "^4.3.1",
-    "fauxdash": "^1.8.3"
+    "eslint-import-resolver-node": "^0.3.9",
+    "fauxdash": "^1.8.5"
   },
   "semistandard": {
     "parser": "@typescript-eslint/parser",
@@ -64,6 +66,7 @@
       "after",
       "afterEach",
       "before",
+      "beforeAll",
       "beforeEach",
       "describe",
       "expect",

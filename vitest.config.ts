@@ -1,6 +1,7 @@
-const { defineConfig } = require('vitest/config');
+/// <reference types="vitest/config" />
+import { defineConfig } from 'vite';
 
-module.exports = defineConfig({
+export default defineConfig({
   test: {
     environment: 'node',
     globals: true,

@@ -1,379 +1,694 @@
-import debugFactory from 'debug'
-import path from 'path'
-import fs from 'fs'
-import * as _ from 'fauxdash'
-import Fount from './fount'
-import { getContainerName, getKey } from './utility'
-import createResolvers from './resolvers'
+import debugFactory from 'debug';
+import _ from 'fauxdash';
 
-const debug = debugFactory('fount')
-const DEFAULT = 'default'
-const STATIC = 'static'
-
-let parent: NodeModule | undefined
-const state = new Fount()
-const resolvers = createResolvers(state)
-const getDisplay = process.env.DEBUG ? displayDependency : function () {}
+const debug = debugFactory('fount');
+const DEFAULT = 'default';
+const STATIC = 'static';
 
 type Lifecycle = 'factory' | 'scoped' | 'static'
 
-type RegistrationOptions = {
-  scoped?: any
-  static?: any
-  factory?: any
+type Resolver = {
+  namespace: string
+  key: string
+  lifecycle: Lifecycle
+  get: () => any
+  getForScope: (scope: string) => any
+  resolve: () => Promise<any>
+  resolveForScope: (scope: string) => Promise<any>
 }
 
-function allKeys (): string[] {
-  return Array.from(state.namespaces).reduce((acc: string[], n) => {
-    Array.from(state.keys(n) as IterableIterator<string>).forEach((k) => {
-      acc.push(n === DEFAULT ? k : [n, k].join('.'))
-    })
-    return acc
-  }, [])
+type Container = {
+  name: string
+  resolvers: Map<string, Resolver>
+  scopes: Map<string, Map<string, any>>
 }
 
-function checkDependencies (fn: any, dependencies: string[]): string[] | undefined {
-  if (_.isFunction(fn) && !_.isStub(fn)) {
-    return !dependencies.length ? _.getArguments(fn) : dependencies
-  }
-  return undefined
-}
-
-function configure (config?: Record<string, Record<string, any>>): void {
-  const containerNames = Object.keys(config || {})
-  containerNames.forEach((containerName) => {
-    const containerConfig = (config || {})[containerName]
-    const keys = Object.keys(containerConfig)
-    keys.forEach((key) => {
-      const opt: RegistrationOptions | any = containerConfig[key]
-      let dependency: any
-      let lifecycle: Lifecycle | undefined
-      if (_.isObject(opt)) {
-        if (opt.scoped) {
-          lifecycle = 'scoped'
-          dependency = opt.scoped
-        } else if (opt.static) {
-          lifecycle = 'static'
-          dependency = opt.static
-        } else if (opt.factory) {
-          lifecycle = 'factory'
-          dependency = opt.factory
-        }
-      }
-      if (!dependency) {
-        dependency = opt
-        lifecycle = _.isFunction(opt) ? 'factory' : 'static'
-      }
-      register(containerName, key, dependency, lifecycle)
-    })
-  })
-}
-
-function displayDependency (obj: any): any {
-  if (_.isFunction(obj)) {
-    return obj.name || 'anonymous function'
-  }
-  if (_.isString(obj) || _.isNumber(obj) || Array.isArray(obj) || _.isDate(obj)) {
-    return obj
-  }
-  if (_.isPlainObject(obj)) {
-    return '[Object Literal]'
-  }
-  return obj.constructor?.name || '[Object]'
-}
-
-function findParent (mod: NodeModule): NodeModule {
-  if (parent) {
-    return parent
-  }
-  if (mod.parent) {
-    return findParent(mod.parent)
-  }
-  parent = mod
-  return mod
-}
-
-function get (containerName: string, key: string | string[], scopeName: string = DEFAULT): any {
-  const missingKeys = state.getMissingDependencies(containerName, key as any, scopeName)
-  if (missingKeys.length > 0) {
-    throw new Error(`Fount could not resolve the following dependencies: ${missingKeys.join(', ')}`)
-  }
-  if (Array.isArray(key)) {
-    return key.reduce((acc: Record<string, any>, k) => {
-      acc[k] = state.resolve(containerName, k, scopeName)
-      return acc
-    }, {})
-  }
-  return state.resolve(containerName, key, scopeName)
-}
-
-function getArguments (
-  containerName: string,
-  dependencies: string[],
-  fn: Function,
-  scopeName?: string
-): any[] {
-  const deps = checkDependencies(fn, dependencies) || []
-  const missingKeys = state.getMissingDependencies(containerName, deps, scopeName)
-  if (missingKeys.length > 0) {
-    throw new Error(`Fount could not resolve the following dependencies: ${missingKeys.join(', ')}`)
-  }
-
-  return deps.map((key) => {
-    const parts = key.split(/[._]/)
-    let ctrName = containerName
-    let depKey = key
-    if (parts.length > 1) {
-      ctrName = getContainerName(containerName, parts)
-      depKey = getKey(parts)
-    }
-    return get(ctrName, depKey, scopeName || DEFAULT)
-  })
-}
-
-function getLoadedModule (name: string): any {
-  const parentModule = findParent(module)
-  const regex = new RegExp(name)
-  const candidate = _.find(parentModule.children, (child: any) => {
-    return regex.test(child.id) && _.contains(child.id.split('/'), name)
-  })
-  if (candidate) {
-    candidate.exports.__npm = candidate.exports.__npm || true
-    return candidate.exports
-  }
-  return undefined
-}
-
-function getModuleFromInstalls (name: string): any {
-  const parentModule = findParent(module)
-  const installPath = _.find(parentModule.paths, (p: string) => {
-    const modPath = path.join(p, name)
-    return fs.existsSync(modPath)
-  })
-  let mod
-  if (installPath) {
-    mod = require(path.join(installPath, name))
-    mod.__npm = mod.__npm || true
-  }
-  return mod
-}
-
-function invoke (
-  containerName: string,
-  dependencies: string[] | Function,
-  fn?: Function,
-  scopeName: string = DEFAULT
-): any {
-  if (_.isFunction(dependencies)) {
-    scopeName = fn ? fn.toString() : DEFAULT
-    fn = dependencies as Function
-    dependencies = []
-  }
-  const args = getArguments(containerName, dependencies as string[], fn as Function, scopeName)
-  if (args.length === 0) {
-    return (fn as Function)()
-  }
-  return (fn as Function).apply(null, args)
-}
-
-function inject (
-  containerName: string,
-  dependencies: string[] | Function,
-  fn?: Function,
-  scopeName: string = DEFAULT
-): any {
-  if (_.isFunction(dependencies)) {
-    scopeName = fn ? fn.toString() : DEFAULT
-    fn = dependencies as Function
-    dependencies = []
-  }
-  const args = getArguments(containerName, dependencies as string[], fn as Function, scopeName)
-  return _.applyWhen(fn, args)
-}
-
-function register (...parameters: any[]): void {
-  let containerName = parameters[0]
-  let key = parameters[1]
-  const parts = key.split(/[._]/)
-  if (parts.length > 1) {
-    containerName = getContainerName(containerName, parts)
-    key = getKey(parts)
-  }
-  const args2 = parameters[2]
-  const args3 = parameters[3]
-  const args4 = parameters[4]
-  // function passed for value, no dependency list
-  if (_.isFunction(args2)) {
-    registerFunction(containerName, key, args2, [], args3)
-  }
-  // function passed for value with preceding dependency list
-  else if (_.isFunction(args3)) {
-    registerFunction(containerName, key, args3, args2, args4)
-  }
-  // values were passed directly
-  else {
-    registerValues(containerName, key, args2, args3)
-  }
-}
-
-function registerValues (
-  containerName: string,
-  key: string,
-  values: any,
-  lifecycle: Lifecycle = STATIC
-): void {
-  if (lifecycle !== 'static' && lifecycle !== 'scoped' && lifecycle !== 'factory') {
-    lifecycle = STATIC
-  }
-  debug(`Registering key "${key}" for container "${containerName}" with "${lifecycle}: ${getDisplay(values)}`)
-  const value = resolvers[lifecycle](containerName, key, values)
-  state.register(containerName, key, value)
-}
-
-function registerFunction (
-  containerName: string,
-  key: string,
-  fn: Function,
-  dependencies: string[],
-  lifecycle: Lifecycle = STATIC
-): void {
-  const deps = checkDependencies(fn, dependencies) || []
-  debug(`Registering key "${key}" for container "${containerName}" with "${lifecycle}: ${getDisplay(deps)}`)
-  const value = (resolvers as any)[lifecycle](containerName, key, fn, deps)
-  state.register(containerName, key, value)
-}
-
-function registerModule (containerName: string, name: string): any {
-  const mod = getLoadedModule(name) || getModuleFromInstalls(name)
-  if (mod) {
-    const lifecycle: Lifecycle = _.isFunction(mod) ? 'factory' : 'static'
-    register(containerName, name, mod, lifecycle)
-  } else {
-    debug(`Fount could not find NPM module ${name}`)
-  }
-  return mod
-}
-
-function registerAsValue (containerName: string, key: string, val: any): void {
-  register(containerName, key, function registerValue () { return val })
-}
-
-function resolve (containerName: string, key: string | string[], scopeName?: string): Promise<any> {
-  const value = get(containerName, key, scopeName || DEFAULT)
-  if (Array.isArray(key)) {
-    return whenKeys(value)
-  }
-  return _.isPromisey(value) ? value : Promise.resolve(value)
-}
-
-function setModule (mod: NodeModule): void {
-  parent = mod
-}
-
-function whenKeys (hash: Record<string, any>): Promise<Record<string, any>> {
-  const resolved: Record<string, any> = {}
-  const keys = Object.keys(hash)
-  const promises = keys.reduce((acc: Promise<any>[], key) => {
-    const value = hash[key]
-    resolved[key] = undefined
-    if (!_.isPromisey(value)) {
-      resolved[key] = value
-    } else {
-      acc.push(value.then((x: any) => { resolved[key] = x }))
-    }
-    return acc
-  }, [])
-
-  return Promise.all(promises)
-    .then(() => resolved)
+type Store = {
+  containers: Map<string, Container>
 }
 
 type ContainerApi = {
   canResolve: (dependencies: string | string[], scopeName?: string) => boolean
-  get: (key: string | string[], scopeName?: string) => any
+  get: (key: string, scopeName?: string) => any
+  getAll: (keys: string[], scopeName?: string) => Record<string, any>
   invoke: (dependencies: string[] | Function, fn?: Function, scopeName?: string) => any
-  inject: (dependencies: string[] | Function, fn?: Function, scopeName?: string) => any
+  inject: (dependencies: string[] | Function, fn?: Function, scopeName?: string) => Promise<any>
   keys: () => string[]
-  register: (...parameters: any[]) => void
-  registerModule: (name: string) => any
-  registerAsValue: (key: string, val: any) => void
-  resolve: (key: string | string[], scopeName?: string) => Promise<any>
+  register: (key: string, value: any) => void
+  registerFactory: (key: string, ...params: any[]) => void
+  registerModule: (name: string) => void
+  resolve: (key: string, scopeName?: string) => Promise<any>
+  resolveAll: (key: string[], scopeName?: string) => Promise<Record<string, any>>
   purge: () => void
-  purgeScope: (scopeName: string) => void
-  purgeScopes: () => void
-}
-
-type FountConfig = Record<string, Record<string, any>>
-
-type FountApi = {
-  (containerName: string): ContainerApi
-  (config: FountConfig): void
-  canResolve: (dependencies: string | string[], scopeName?: string) => boolean
-  containers: () => string[]
-  get: (key: string | string[], scopeName?: string) => any
-  invoke: (dependencies: string[] | Function, fn?: Function, scopeName?: string) => any
-  inject: (dependencies: string[] | Function, fn?: Function, scopeName?: string) => any
-  allKeys: () => string[]
-  keys: () => string[]
-  namespaces: () => string[]
-  register: (...parameters: any[]) => void
-  registerModule: (name: string) => any
-  registerAsValue: (key: string, val: any) => void
-  resolve: (key: string | string[], scopeName?: string) => Promise<any>
-  purge: () => void
-  purgeAll: () => void
   purgeScope: (scopeName: string) => void
   purgeScopes: () => void
   scopes(): string[]
-  setModule: (mod: NodeModule) => void
+}
+
+type Fount = {
+  (namespace?: string): ContainerApi
+  (config: Record<string, any>): void
+  canResolve: (dependencies: string | string[], scopeName?: string) => boolean
+  get: (key: string, scopeName?: string) => any
+  getAll(keys: string[], scopeName?: string): Record<string, any>
+  invoke: (dependencies: string[] | Function, fn?: Function, scopeName?: string) => any
+  inject: (dependencies: string[] | Function, fn?: Function, scopeName?: string) => Promise<any>
+  allKeys: () => string[]
+  keys: () => string[]
+  namespaces: () => string[]
+  register: (key: string, value: any) => void
+  registerFactory: (store: Store, namespace: string, key: string, ...params: any[]) => void
+  registerModule: (name: string) => void
+  resolve: (key: string, scopeName?: string) => Promise<any>
+  resolveAll: (key: string[], scopeName?: string) => Promise<Record<string, any>>
+  purge: (namespace: string) => void
+  purgeAll: () => void
+  purgeScope: (namespace: string, scopeName: string) => void
+  purgeScopes: (namespace: string) => void
+  scopes(): string[]
   log: () => void
 }
 
-const fount = (function (containerName: string | FountConfig): ContainerApi | void {
-  if (_.isObject(containerName)) {
-    configure(containerName as FountConfig)
-    return undefined
+function canResolve (store: Store, keys: string | string[]): boolean {
+  if (!Array.isArray(keys)) {
+    keys = [keys];
   }
-  const container = containerName as string
-  return {
-    canResolve: state.canResolve.bind(state, container),
-    get: get.bind(undefined, container),
-    invoke: invoke.bind(undefined, container),
-    inject: inject.bind(undefined, container),
-    keys: () => Array.from(state.keys(container) as IterableIterator<string>),
-    namespaces: () => Array.from(state.namespaces),
-    register: register.bind(undefined, container),
-    registerModule: registerModule.bind(undefined, container),
-    registerAsValue: registerAsValue.bind(undefined, container),
-    resolve: resolve.bind(undefined, container),
-    scopes: state.scopes.bind(state, container),
-    purge: state.purge.bind(state, container),
-    purgeScope: state.purgeScope.bind(state, container),
-    purgeScopes: state.purgeScope.bind(state, container)
-  } as ContainerApi
-}) as FountApi
-
-fount.canResolve = state.canResolve.bind(state, DEFAULT)
-fount.containers = () => Array.from(state.namespaces)
-fount.get = get.bind(undefined, DEFAULT)
-fount.invoke = invoke.bind(undefined, DEFAULT)
-fount.inject = inject.bind(undefined, DEFAULT)
-fount.allKeys = allKeys
-fount.keys = () => Array.from(state.keys(DEFAULT) as IterableIterator<string>)
-fount.namespaces = () => Array.from(state.namespaces)
-fount.register = register.bind(undefined, DEFAULT)
-fount.registerModule = registerModule.bind(undefined, DEFAULT)
-fount.registerAsValue = registerAsValue.bind(undefined, DEFAULT)
-fount.resolve = resolve.bind(undefined, DEFAULT)
-fount.scopes = state.scopes.bind(state, DEFAULT)
-fount.purge = state.purge.bind(state)
-fount.purgeAll = state.purgeAll.bind(state)
-fount.purgeScope = state.purgeScope.bind(state, DEFAULT)
-fount.purgeScopes = state.purgeScope.bind(state, DEFAULT)
-fount.setModule = setModule
-
-fount.log = function log () {
-  console.log(state)
+  return keys.reduce((acc: boolean, key: string) => {
+    if (!acc) {
+      return acc;
+    }
+    const { namespace, key: keyName } = getKeyAndContainerNames(key);
+    const container = getContainer(store, namespace);
+    if (!container) {
+      return false;
+    }
+    return container.resolvers.has(keyName);
+  }, true);
 }
 
-export = fount
+function cacheScopeValue (store: Store, namespace: string, key: string, value: any, scopeName: string): any {
+  const scope = getScope(store, namespace, scopeName);
+  scope.set(key, _.clone(value));
+  return value;
+}
+
+function createContainer (store: Store, name: string): Container {
+  const container: Container = {
+    name,
+    resolvers: new Map<string, Resolver>(),
+    scopes: new Map<string, Map<string, any>>()
+  };
+
+  store.containers.set(name, container);
+  return container;
+}
+
+function createResolverFromValue (
+  store: Store,
+  namespace: string,
+  key: string,
+  value: any,
+  lifecycle: Lifecycle = 'static'): Resolver {
+  if (namespace === DEFAULT) {
+    const { namespace: ns, key: k } = getKeyAndContainerNames(key);
+    namespace = ns;
+    key = k;
+  }
+  const resolver = {
+    namespace,
+    key,
+    lifecycle,
+    get: () => value,
+    getForScope: (scope: string) => value,
+    resolve: async () => Promise.resolve(value),
+    resolveForScope: async (scope: string) => Promise.resolve(value)
+  };
+  storeResolver(store, resolver);
+  return resolver;
+}
+
+function createResolverFromFactory (
+  store: Store,
+  namespace: string,
+  key: string,
+  ...params: any[]
+): Resolver {
+  let resolver: Resolver;
+  let dependencies: string[];
+  let fn: Function;
+  let lifecycle: Lifecycle;
+  if (namespace === DEFAULT) {
+    const { namespace: ns, key: k } = getKeyAndContainerNames(key);
+    namespace = ns;
+    key = k;
+  }
+  if (Array.isArray(params[0])) {
+    dependencies = params[0] as string[];
+    fn = params[1] as Function;
+    lifecycle = params.length === 3 ? params[2] : 'factory';
+  } else {
+    fn = params[0];
+    dependencies = _.getArguments(fn);
+    lifecycle = params.length === 2 ? params[1] : 'factory';
+  }
+
+  if (lifecycle === STATIC) {
+    let staticValue: any;
+    const invocation = () => {
+      if (staticValue === undefined) {
+        staticValue = invoke(store, dependencies, fn);
+      }
+      return staticValue;
+    };
+    const injection = async () => {
+      if (staticValue === undefined) {
+        staticValue = await inject(store, dependencies, fn);
+      }
+      return staticValue;
+    };
+    resolver = {
+      namespace,
+      key,
+      lifecycle,
+      get: invocation,
+      getForScope: invocation,
+      resolve: injection,
+      resolveForScope: injection
+    };
+  } else {
+    const invocation = (scope: string) => {
+      let result: any;
+      if (lifecycle === 'scoped' || scope !== DEFAULT) {
+        if (hasScopeValue(store, namespace, key, scope)) {
+          result = getScopeValue(store, namespace, key, scope);
+        } else {
+          result = invoke(store, dependencies, fn, scope);
+          cacheScopeValue(store, namespace, key, result, scope);
+        }
+      } else {
+        result = invoke(store, dependencies, fn);
+      }
+      return result;
+    };
+    const injection = async (scope: string) => {
+      let result: any;
+      if (lifecycle === 'scoped' || scope !== DEFAULT) {
+        if (hasScopeValue(store, namespace, key, scope)) {
+          result = getScopeValue(store, namespace, key, scope);
+        } else {
+          result = await inject(store, dependencies, fn, scope);
+          cacheScopeValue(store, namespace, key, result, scope);
+        }
+      } else {
+        result = await inject(store, dependencies, fn);
+      }
+      return result;
+    };
+    resolver = {
+      namespace,
+      key,
+      lifecycle,
+      get: () => invocation(DEFAULT),
+      getForScope: (scope: string) => invocation(scope),
+      resolve: async () => injection(DEFAULT),
+      resolveForScope: async (scope: string) => injection(scope)
+    };
+  }
+  storeResolver(store, resolver);
+  return resolver;
+}
+
+function createResolverFromModule (
+  store: Store,
+  namespace: string,
+  key: string,
+  lifecycle: Lifecycle = 'static',
+  dependencies?: string[]
+): Resolver {
+  const invocation = () => {
+    const mod = getLoadedModule(store, key) || getModuleFromInstalls(store, key);
+    if (mod && mod.__esModule) {
+      return mod.default || mod;
+    } else if ((_.isFunction(mod) || _.isStub(mod)) && dependencies && !canResolve(store, dependencies)) {
+      return invoke(store, dependencies, mod);
+    }
+    return mod;
+  };
+  const injection = async () => {
+    const mod = getLoadedModule(store, key) || getModuleFromInstalls(store, key);
+    if (mod && mod.__esModule) {
+      return mod.default || mod;
+    } else if ((_.isFunction(mod) || _.isStub(mod)) && dependencies && !canResolve(store, dependencies)) {
+      return inject(store, dependencies, mod);
+    }
+    return mod;
+  };
+
+  const resolver = {
+    namespace,
+    key,
+    lifecycle,
+    get: invocation,
+    getForScope: invocation,
+    resolve: injection,
+    resolveForScope: injection
+  };
+  storeResolver(store, resolver);
+  return resolver;
+}
+
+function createResolversFromMap (store, config: Record<string, any>): void {
+  Object.keys(config).forEach((namespace) => {
+    const containerConfig = config[namespace];
+    Object.keys(containerConfig).forEach((key) => {
+      const obj = containerConfig[key];
+      const { namespace: ns, key: k } = getKeyAndContainerNames(`${namespace}.${key}`);
+      let lifecycle = 'static';
+      let value: any;
+      if (_.has(obj, 'scoped')) {
+        lifecycle = 'scoped';
+        value = obj.scoped;
+      } else if (_.has(obj, 'factory')) {
+        lifecycle = 'factory';
+        value = obj.factory;
+      } else if (_.has(obj, 'static')) {
+        value = obj.static;
+      } else {
+        value = obj;
+      }
+      const isFunction = _.isFunction(value);
+      if (isFunction) {
+        createResolverFromFactory(store, ns, k, value, lifecycle as Lifecycle);
+      } else {
+        createResolverFromValue(store, ns, k, value, lifecycle as Lifecycle);
+      }
+    });
+  });
+}
+
+function createStore (): Store {
+  return {
+    containers: new Map<string, Container>()
+  };
+}
+
+function checkDependencies (fn: any, dependencies: string[]): string[] {
+  if (_.isFunction(fn) && !_.isStub(fn)) {
+    return !dependencies || !dependencies.length ? _.getArguments(fn) : dependencies;
+  }
+  return [];
+}
+
+// function findParent (store: Store, mod: NodeJS.Module): NodeJS.Module {
+//   if (store.parentModule) {
+//     return store.parentModule
+//   }
+//   if (require.main) {
+//     setParentStoreModule(store, require.main)
+//     return require.main
+//   }
+//   setParentStoreModule(store, mod)
+//   return mod
+// }
+
+function getArgumentsAsync (
+  store: Store,
+  dependencies: string[],
+  fn: Function,
+  scopeName?: string
+): Promise<Record<string, any>> {
+  const deps = checkDependencies(fn, dependencies) || [];
+  const missingKeys = getMissingDependencies(store, deps, scopeName);
+  if (missingKeys.length > 0) {
+    throw new Error(`Fount could not resolve the following dependencies: ${missingKeys.join(', ')}`);
+  }
+  return resolveAllAsync(store, deps, scopeName);
+}
+
+function getArgumentsSync (
+  store: Store,
+  dependencies: string[],
+  fn: Function,
+  scopeName?: string
+): Record<string, any> {
+  const deps = checkDependencies(fn, dependencies) || [];
+  const missingKeys = getMissingDependencies(store, deps, scopeName);
+  if (missingKeys.length > 0) {
+    throw new Error(`Fount could not resolve the following dependencies: ${missingKeys.join(', ')}`);
+  }
+  return resolveAllSync(store, deps, scopeName);
+}
+
+function getAllKeys (store: Store): string[] {
+  let keys: string[] = [];
+  getNamespaces(store).forEach((n) => {
+    const namespaceKeys = getAllKeysInNamespace(store, n);
+    keys = keys.concat(namespaceKeys.map((k) => {
+      return n === DEFAULT ? k : `${n}.${k}`;
+    }));
+  });
+  return keys;
+}
+
+function getAllKeysInNamespace (store: Store, namespace: string): string[] {
+  const container = getContainer(store, namespace);
+  if (!container) {
+    return [];
+  }
+  return Array.from(container.resolvers.keys());
+}
+
+function getContainer (store: Store, namespace: string = DEFAULT): Container {
+  return store.containers.get(namespace);
+}
+
+function getOrCreateContainer (store: Store, namespace: string = DEFAULT): Container {
+  if (!store.containers.has(namespace)) {
+    createContainer(store, namespace);
+  }
+  return store.containers.get(namespace);
+}
+
+function getKeyAndContainerNames (specifier: string): { namespace: string; key: string } {
+  const parts = specifier.split(/[._]/);
+  let namespace = DEFAULT;
+  let key = specifier;
+  if (parts.length > 1) {
+    namespace = parts.slice(0, -1).join('.');
+    key = parts.slice(-1)[0];
+  }
+  return { namespace, key };
+}
+
+function getLoadedModule (store: Store, name: string): any {
+  // const regex = new RegExp(name)
+  // const candidate = _.find(parentModule.children, (child: any) => {
+  //   return regex.test(child.id) && _.contains(child.id.split('/'), name)
+  // })
+  // if (candidate) {
+  //   candidate.exports.__npm = candidate.exports.__npm || true
+  //   return candidate.exports
+  // }
+  // return undefined
+  // const modulePath = import.meta.resolve(name)
+  return require(name);
+}
+
+function getMissingDependencies (store: Store, dependencies: string | string[], scopeName?: string): string[] {
+  const dependencyList = ([] as string[]).concat(dependencies as string[]);
+  return dependencyList.reduce((acc: string[], key: string) => {
+    const keyList = ([] as string[]).concat(key as string);
+    keyList.forEach((k) => {
+      const { namespace, key } = getKeyAndContainerNames(k);
+      pushMissingKey(store, namespace, key, acc);
+    });
+    return acc;
+  }, []);
+}
+
+function getModuleFromInstalls (store: Store, name: string): any {
+  // const installPath = _.find(parentModule.paths, (p: string) => {
+  //   const modPath = path.join(p, name);
+  //   return fs.existsSync(modPath);
+  // });
+  // let mod;
+  // if (installPath) {
+  //   mod = require(path.join(installPath, name));
+  //   mod.__npm = mod.__npm || true;
+  // }
+  // return mod;
+  return null;
+}
+
+function getNamespaces (store: Store): string[] {
+  return Array.from(store.containers.keys());
+}
+
+function getScope (store: Store, namespace: string, scopeName: string): Map<string, any> {
+  const container = getOrCreateContainer(store, namespace);
+  let scope = container.scopes.get(scopeName);
+  if (!scope) {
+    scope = new Map<string, any>();
+    container.scopes.set(scopeName, scope);
+  }
+  return scope;
+}
+
+function getScopeValue (store: Store, namespace: string, key: string, scopeName: string): any {
+  const scope = getScope(store, namespace, scopeName);
+  return scope.get(key);
+}
+
+function getScopeListForNamespace (store: Store, namespace: string): string[] {
+  const container = getContainer(store, namespace);
+  if (!container) {
+    return [];
+  }
+  return Array.from(container.scopes.keys());
+}
+
+function hasKey (store: Store, namespace: string, key: string): boolean {
+  const container = getContainer(store, namespace);
+  if (!container) {
+    return false;
+  }
+  return container.resolvers.has(key);
+}
+
+function hasScopeValue (store: Store, namespace: string, key: string, scopeName: string): boolean {
+  const scope = getScope(store, namespace, scopeName);
+  return scope.has(key);
+}
+
+function invoke (
+  store: Store,
+  dependencies: string[] | Function,
+  fn?: Function,
+  scopeName: string = DEFAULT
+): any {
+  if (_.isFunction(dependencies)) {
+    scopeName = fn ? fn.toString() : DEFAULT;
+    fn = dependencies as Function;
+    dependencies = [];
+  }
+  const args = getArgumentsSync(store, dependencies as string[], fn as Function, scopeName);
+  if (Object.keys(args).length === 0) {
+    return (fn as Function)();
+  }
+  const list = Object.keys(args).map((k) => args[k]);
+  return (fn as Function).apply(null, list);
+}
+
+function inject (
+  store: Store,
+  dependencies: string[] | Function,
+  fn?: Function,
+  scopeName: string = DEFAULT
+): Promise<any> {
+  if (_.isFunction(dependencies)) {
+    scopeName = fn ? fn.toString() : DEFAULT;
+    fn = dependencies as Function;
+    dependencies = [];
+  }
+  const args = getArgumentsAsync(store, dependencies as string[], fn as Function, scopeName);
+  let list = [];
+  return args
+    .then((resolvedArgs) => {
+      list = Object.keys(resolvedArgs).map((k) => resolvedArgs[k]);
+      return fn.apply(null, list);
+    });
+}
+
+function purgeAll (store: Store): void {
+  store.containers.clear();
+}
+
+function purgeNamespace (store: Store, namespace: string): void {
+  const container = getContainer(store, namespace);
+  if (!container) {
+    return;
+  }
+  container.resolvers.clear();
+  container.scopes.clear();
+  store.containers.delete(namespace);
+}
+
+function purgeScope (store: Store, namespace: string, scopeName: string): void {
+  const container = getContainer(store, namespace);
+  if (!container) {
+    return;
+  }
+  container.scopes.delete(scopeName);
+}
+
+function purgeScopes (store: Store, namespace: string): void {
+  const container = getContainer(store, namespace);
+  if (!container) {
+    return;
+  }
+  container.scopes.clear();
+}
+
+function pushMissingKey (store: Store, namespace: string, key: string, acc: string[]): string[] {
+  const originalKey = `${namespace}.${key}`;
+  const { namespace: containerName, key: keyName } = getKeyAndContainerNames(originalKey);
+  const container = getContainer(store, containerName);
+  if (!container || !hasKey(store, containerName, keyName)) {
+    acc.push(originalKey);
+  }
+  return acc;
+}
+
+function resolveAllAsync (store: Store, keys: string[], scopeName: string = DEFAULT): Promise<Record<string, any>> {
+  const resolutions = keys.map((k) => {
+    const { namespace, key: keyName } = getKeyAndContainerNames(k);
+    return resolveSingleAsync(store, namespace, keyName, scopeName)
+      .then((value) => {
+        return { namespace, key: k, value };
+      });
+  });
+  return Promise.all(resolutions)
+    .then((values) => {
+      return values.reduce((acc: Record<string, any>, item) => {
+        acc[item.key] = item.value;
+        return acc;
+      }, {});
+    });
+}
+
+function resolveSingleAsync (store: Store, namespace: string, key: string, scopeName?: string): Promise<any> {
+  scopeName = scopeName || DEFAULT;
+  const container = getContainer(store, namespace);
+  if (!container) {
+    throw new Error(`Fount could not resolve dependencies for key '${key}' in container '${namespace}'`);
+  }
+  const missing = getMissingDependencies(store, `${namespace}.${key}`, scopeName);
+  if (missing.length > 0) {
+    return Promise.reject(new Error(`Fount could not resolve the following dependencies: ${missing.join(', ')} for key '${key}' in container '${namespace}'`));
+  }
+  const resolver = container.resolvers.get(key);
+  if (!resolver) {
+    return Promise.reject(new Error(`Fount could not resolve key '${key}' in container '${namespace}'`));
+  }
+  if (scopeName && scopeName !== DEFAULT) {
+    return resolver.resolveForScope(scopeName);
+  }
+  return resolver.resolve();
+}
+
+function resolveAllSync (store: Store, keys: string[], scopeName: string = DEFAULT): Record<string, any> {
+  const results = keys.map((k) => {
+    const { namespace, key: keyName } = getKeyAndContainerNames(k);
+    const value = resolveSingleSync(store, namespace, keyName, scopeName);
+    return { namespace, key: k, value };
+  });
+  return results.reduce((acc: Record<string, any>, item) => {
+    acc[item.key] = item.value;
+    return acc;
+  }, {});
+}
+
+function resolveSingleSync (store: Store, namespace: string, key: string, scopeName?: string): any {
+  scopeName = scopeName || DEFAULT;
+  const container = getContainer(store, namespace);
+  if (!container) {
+    throw new Error(`Fount could not resolve dependencies for key '${key}' in container '${namespace}'`);
+  }
+  const missing = getMissingDependencies(store, `${namespace}.${key}`, scopeName);
+  if (missing.length > 0) {
+    throw new Error(`Fount could not resolve the following dependencies: ${missing.join(', ')} for key '${key}' in container '${namespace}'`);
+  }
+  const resolver = container.resolvers.get(key);
+  if (!resolver) {
+    throw new Error(`Fount could not resolve key '${key}' in container '${namespace}'`);
+  }
+  if (scopeName && scopeName !== DEFAULT) {
+    return resolver.getForScope(scopeName);
+  }
+  return resolver.get();
+}
+
+function storeResolver (store: Store, resolver: Resolver): void {
+  const container = getOrCreateContainer(store, resolver.namespace);
+  container.resolvers.set(resolver.key, resolver);
+}
+
+const centralStore = createStore();
+function createFount (): Fount {
+  const api = {
+    canResolve: canResolve.bind(null, centralStore),
+    get: resolveSingleSync.bind(null, centralStore, DEFAULT),
+    getAll: resolveAllSync.bind(null, centralStore),
+    invoke: invoke.bind(null, centralStore),
+    inject: inject.bind(null, centralStore),
+    allKeys: getAllKeys.bind(null, centralStore),
+    keys: getAllKeysInNamespace.bind(null, centralStore),
+    namespaces: getNamespaces.bind(null, centralStore),
+    register: createResolverFromValue.bind(null, centralStore, DEFAULT),
+    registerFactory: createResolverFromFactory.bind(null, centralStore, DEFAULT),
+    registerModule: createResolverFromModule.bind(null, centralStore, DEFAULT),
+    resolve: resolveSingleAsync.bind(null, centralStore, DEFAULT),
+    resolveAll: resolveAllAsync.bind(null, centralStore),
+    purge: purgeNamespace.bind(null, centralStore),
+    purgeAll: purgeAll.bind(null, centralStore),
+    purgeScope: purgeScope.bind(null, centralStore),
+    purgeScopes: purgeScopes.bind(null, centralStore),
+    scopes: getScopeListForNamespace.bind(null, centralStore),
+    log: () => {
+      debug('Fount Store:');
+      debug(JSON.stringify(centralStore, null, 2));
+    }
+  };
+  const initializer = (namespaceOrConfig?: string | Record<string, any>): any => {
+    namespaceOrConfig = namespaceOrConfig || DEFAULT;
+    if (_.isString(namespaceOrConfig)) {
+      const namespace = namespaceOrConfig as string;
+      return {
+        canResolve: canResolve.bind(null, centralStore),
+        get: resolveSingleSync.bind(null, centralStore, namespace),
+        getAll: resolveAllSync.bind(null, centralStore),
+        invoke: invoke.bind(null, centralStore),
+        inject: inject.bind(null, centralStore),
+        keys: getAllKeysInNamespace.bind(null, centralStore, namespace),
+        register: createResolverFromValue.bind(null, centralStore, namespace),
+        registerFactory: createResolverFromFactory.bind(null, centralStore, namespace),
+        registerModule: createResolverFromModule.bind(null, centralStore, namespace),
+        resolve: resolveSingleAsync.bind(null, centralStore, namespace),
+        resolveAll: resolveAllAsync.bind(null, centralStore),
+        purge: purgeNamespace.bind(null, centralStore, namespace),
+        purgeScope: purgeScope.bind(null, centralStore, namespace),
+        purgeScopes: purgeScopes.bind(null, centralStore, namespace),
+        scopes: getScopeListForNamespace.bind(null, centralStore, namespace)
+      };
+    } else if (_.isObject(namespaceOrConfig)) {
+      const config = namespaceOrConfig as Record<string, any>;
+      createResolversFromMap(centralStore, config);
+    }
+  };
+  initializer.canResolve = api.canResolve;
+  initializer.get = api.get;
+  initializer.getAll = api.getAll;
+  initializer.invoke = api.invoke;
+  initializer.inject = api.inject;
+  initializer.allKeys = api.allKeys;
+  initializer.keys = api.keys;
+  initializer.namespaces = api.namespaces;
+  initializer.register = api.register;
+  initializer.registerFactory = api.registerFactory;
+  initializer.registerModule = api.registerModule;
+  initializer.resolve = api.resolve;
+  initializer.resolveAll = api.resolveAll;
+  initializer.purge = api.purge;
+  initializer.purgeAll = api.purgeAll;
+  initializer.purgeScope = api.purgeScope;
+  initializer.purgeScopes = api.purgeScopes;
+  initializer.scopes = api.scopes;
+  initializer.log = api.log;
+  return initializer as Fount;
+}
+
+const fount = createFount();
+export {
+  ContainerApi, fount,
+  Fount
+};

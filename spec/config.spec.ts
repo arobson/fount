@@ -1,46 +1,44 @@
 /* eslint camelcase: 0 */
-import './setup'
-import fount from '../dist/index.js'
+import { fount } from '../dist/index.js';
+import './setup';
 
 describe('Hash Configuration', function () {
   beforeAll(function () {
-    fount.purgeAll()
-
     fount({
       default: {
         a: 1,
         b: function () {
-          return 2
+          return 2;
         }
       },
       other: {
         c: { scoped: 3 },
         d: {
           scoped: function () {
-            return 4
+            return 4;
           }
         },
         e: { static: 5 },
         f: {
           factory: function () {
-            return 6
+            return 6;
           }
         }
       }
-    })
-  })
+    });
+  });
 
   it('should resolve all defined keys', async function () {
-    const resolved = await fount.resolve(['a', 'b', 'other.c', 'other.d', 'other.e', 'other.f'])
+    const resolved = await fount.resolveAll(['a', 'b', 'other.c', 'other.d', 'other.e', 'other.f']);
     expect(resolved).toEqual({
-        a: 1,
-        b: 2,
-        'other.c': 3,
-        'other.d': 4,
-        'other.e': 5,
-        'other.f': 6
-      })
-  })
+      a: 1,
+      b: 2,
+      'other.c': 3,
+      'other.d': 4,
+      'other.e': 5,
+      'other.f': 6
+    });
+  });
 
   it('should inject all defined keys', async function () {
     const resolved = await fount.inject(function (a, b, other_c, other_d, other_e, other_f) {
@@ -51,15 +49,15 @@ describe('Hash Configuration', function () {
         'other.d': other_d,
         'other.e': other_e,
         'other.f': other_f
-      }
-    })
+      };
+    });
     expect(resolved).toEqual({
-        a: 1,
-        b: 2,
-        'other.c': 3,
-        'other.d': 4,
-        'other.e': 5,
-        'other.f': 6
-      })
-  })
-})
+      a: 1,
+      b: 2,
+      'other.c': 3,
+      'other.d': 4,
+      'other.e': 5,
+      'other.f': 6
+    });
+  });
+});
