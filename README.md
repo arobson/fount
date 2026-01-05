@@ -1,347 +1,379 @@
 # Fount
-Fount provides synchronous and asynchronous dependency resolution.
 
-[![Build Status][travis-image]][travis-url]
-[![Coverage Status][coveralls-image]][coveralls-url]
+Fount provides synchronous and asynchronous dependency injection with automatic deferred resolution.
 
-## Getting started
+## Getting Started
 
-`npm i fount`
-
-```javascript
-const fount = require('fount')
+```bash
+npm i fount
 ```
 
-## A note about style and safety
-Fount supports two styles of identifying dependency: string array (like AMD) and by argument names (like Angular).
-
-Example:
-```javascript
-// argument name
-fount.inject(( one, two, three ) => {
-	// your code here
-})
-
-// string array
-fount.inject([ 'one', 'two', 'three' ], (one, two, three) => {
-	// your code here
-})
+```typescript
+import { fount } from 'fount';
 ```
 
-The second approach is easiest to work with, but keep in mind that if using this in the browser, a minifier will change the argument names and break resolution.
+## Key Features
 
-The key with any approach is always test your code.
+- **Deferred Resolution**: When resolving dependencies that haven't been registered yet, fount will wait until they become available rather than throwing an error.
+- **Multiple Containers**: Organize dependencies into namespaced containers.
+- **Scoped Resolution**: Cache factory results per scope for memoization.
+- **Flexible Registration**: Register values, factories, or npm modules.
+
+## Dependency Identification Styles
+
+Fount supports two styles of identifying dependencies:
+
+```typescript
+// By argument name - each argument is looked up by name in fount's store
+fount().inject((one, two, three) => {
+  // your code here
+});
+
+// By string array - dependencies are looked up and passed in order
+fount().inject(['one', 'two', 'three'], (one, two, three) => {
+  // your code here
+});
+```
+
+The string array approach is recommended for production code as minifiers will rename function arguments and break name-based resolution.
 
 ## Multiple Containers
-Fount supports multiple containers. If you don't specify one when making calls, it will use the `default` container. Most examples in this doc use the default container implicitly.
 
-You can use a named container in two ways:
+Fount supports multiple dependency containers identified by namespace. If you don't specify one, it uses the `default` namespace.
 
- * pass the container name in parenthesis beforeEach making the call (all commands)
- * use period delimited namespaces in your key names (all commands except purge)
+You can use a non-default namespace in two ways:
+- Pass the namespace in parenthesis before making the call
+- Use period-delimited namespaces in your key names
 
-```javascript
-fount('myContainer').resolve('myKey').then(( value ) => {
-	// do something cool
-})
+```typescript
+// Using the default namespace
+const value = await fount().resolve('myKey');
 
-// same as above, but terser
-fount.resolve('myContainer.myKey').then(( value ) => {
-	// do something cool
-})
+// Using a named namespace
+const value = await fount('myContainer').resolve('myKey');
+
+// Using period-delimited keys to access other namespaces
+const value = await fount().resolve('myContainer.myKey');
 ```
 
-## Scope & Lifecycles
-Chances are you won't need this - you'll register dependencies and resolve them and never think about lifecycle or scope. When you do need more control, fount allows you to supply lifecycle arguments during registration and an optional scope name during resolution that give you more granular control over resolution.
+## Scopes
 
-### Scope
-A scope behaves like a second level of caching that gets written to/read from at resolution time (rather than at registration time). It can only affect the resolution of dependencies that are not determined at registration time (functions with a `scoped` or `factory` lifecycle) and `factory` lifecycles prevent fount from checking scope at during resolution. 
+Scopes work with factory dependencies to provide memoization. The first time a scoped factory is resolved within a scope, the result is cached. Subsequent resolutions within the same scope return the cached value.
 
-When resolving a dependency a scope of `default` is used if none is specified. You can purge a scope anytime with `purgeScope`:
+```typescript
+// Register a scoped factory
+fount().registerFactory('timestamp', () => Date.now(), 'scoped');
 
-```javascript
-// purges scope `myScope` out of `default` container 
-fount.purgeScope('myScope')
+// First call computes the value
+const t1 = await fount().resolve('timestamp', 'myScope');
 
-// purges all scopes in `default` container
-fount.purgeScopes()
+// Second call returns cached value
+const t2 = await fount().resolve('timestamp', 'myScope');
 
-// purge scope from a specific container
-fount('myContainer').purgeScope('scopeA')
-
-// purge all scopes from a specific container
-fount('myContainer').purgeScopes()
+console.log(t1 === t2); // true
 ```
 
-### Lifecycle ( static, scoped or factory )
-A lifecycle tells fount how long the result of a function dependency is good for. Static is the the default and, when possible, fount will resolve and store the value for static depenencies at **registration** time.
+### Purging Scopes
 
- * static - once a value is returned, it will **always** be returned for future resolution
- * scoped - like static but resolved once per scope (specified by name)
- * factory - if the dependency is a function it will re-evaluated every time
+```typescript
+// Purge a specific scope from the default namespace
+fount().purgeScope('myScope');
 
-It's worth reinforcing that `scoped` and `factory` dependencies, because they can change at resolution time, are not evaluated eagerly at registration.
+// Purge all scopes from the default namespace
+fount().purgeScopes();
 
-## Registering
-Registering is simple - provide a string name and then supply either a value, function or promise. See each section for more detail.
+// Purge a specific scope from a named namespace
+fount('example').purgeScope('myScope');
 
-```javascript
-// lifeCycle is optional and 'static' by default
-fount.register( 'name', value | function | promise, [lifeCycle] );
+// Purge all scopes from a named namespace
+fount('example').purgeScopes();
 ```
 
-### value
-Once a value is registered, fount will always supply that value to any resolve call. It doesn't actually make sense to provide a lifecycle option with a value or promise since it has no effect, but fount doesn't freak out if you forget and do this by accident.
+## Registering Dependencies
 
-```javascript
-fount.register('port', 8080)
+### Values
+
+Register static values that fount returns as-is:
+
+```typescript
+fount().register('port', 8080);
+fount().register('config', { debug: true, maxRetries: 3 });
+fount('custom').register('apiKey', 'secret-key');
 ```
 
-### function
-Registering a function with fount will cause it to invoke the function during resolution and return the result with two exceptions:
+### Factories
 
- 1. The function is a stub or some other abstraction that cannot have dependencies resolved for it
- 2. The function has dependencies which do not exist for fount
+Register functions that fount invokes during resolution:
 
-In these exceptional scenarios, fount will resolve the dependency with the function itself rather than calling it for you.
+```typescript
+// Simple factory
+fount().registerFactory('timestamp', () => Date.now());
 
-```javascript
-fount.register('factory', () => { return 'a thing!' })
+// Factory with dependencies
+fount().registerFactory('connection', ['host', 'port'], (host, port) => {
+  return createConnection(host, port);
+});
+
+// Dependencies inferred from argument names
+fount().registerFactory('connection', (host, port) => {
+  return createConnection(host, port);
+});
 ```
 
-#### Registering functions with dependencies
-If you want fount to inject dependencies into the function when calling it, you'll need to provide a string array of the dependencies in the order they should be supplied to the function:
+### Factory Lifecycles
 
-```javascript
-// AMD users should feel right at home with this style
-fount.register('factory', [ 'a', 'b', 'c' ], (a, b, c) => {})
+Factories support three lifecycles:
 
-// Angular fans may enjoy this style
-// dependencies are 'read' out of the argument list
-fount.register('factory', (a, b, c) => {})
+- **factory** (default): Invoked on every resolution
+- **static**: Invoked once, result is cached permanently
+- **scoped**: Invoked once per scope, result is cached per scope
+
+```typescript
+// Factory lifecycle - new instance every time
+fount().registerFactory('id', () => generateId(), 'factory');
+
+// Static lifecycle - computed once, cached forever
+fount().registerFactory('startTime', () => Date.now(), 'static');
+
+// Scoped lifecycle - computed once per scope
+fount().registerFactory('requestId', () => generateId(), 'scoped');
 ```
 
-#### Registering functions as values
-You may want to register a function as a value (confused yet?) so that fount returns the function as a dependency rather than executing it for you. If that's what you're looking for, try this:
+### NPM Modules
 
-```javascript
-fount.register('calculator', () => {
-	return function (x, y) { return x + y }
-})
+Register npm modules directly:
+
+```typescript
+fount().registerModule('lodash');
+
+// Later, resolve it
+const _ = await fount().resolve('lodash');
 ```
 
-__OR__
-
-```javascript
-// this really is just wrapping the value in a function like above, but it's easier to read
-// and hopefully less frustrating
-fount.registerAsValue('calculator', (x, y) => x + y)
-```
-
-### promise
-Registering a promise looks almost identical to registering a function. From a consuming perspective, they're functionally equivalent since fount will wrap raw function execution in a promise anyway.
-
-```javascript
-fount.register('todo', new Promise((reject, resolve) => resolve('done')))
-```
-
-### NPM modules
-Fount will allow you to plug in an NPM module. If the module was previously loaded, it will grab it from the require cache, otherwise, it will attempt to load it from the modules folder:
-
-> Note: this method will register modules that return a function as a factory which will be invoked anytime the module is resolved as a dependency
-
-```javascript
-fount.registerModule('when')
-```
-
-In the example above, where `when` is regsitered, fount will see that it is a function and register it as a factory. During resolve time, because fount cannot resolve the argument list for `when`'s function, it will simply provide the `when` function as the value.
-
-```javascript
-fount.inject((when) => when("this works as you'd expect"))
-```
-
-## Synchronous vs. Asynchronous
-Fount provides two sets of of functions for working with dependencies; one for when the dependencies are known to contain one or more promises and one for when the dependency chain is promise-free.
-
-Each set consists of two functions; one for retrieving one or more dependencies directly and one for injecting dependencies into a function and calling it.
-
-> **WARNING**: Fount cannot guarantee a synchronous return or dependency chain. Using the synchronous methods for a dependency that contains a promise will result in unexpected results.
+If the module exports a function that fount cannot resolve dependencies for, it provides the function as-is.
 
 ## Asynchronous Methods
-These methods return a promise that resolves once the dependency can be satisfied.
 
-### Resolving
-Resolving is pretty simple - fount will always return a promise to any request for a dependency.
+These methods return promises and support deferred resolution - if a dependency isn't registered yet, fount waits until it becomes available.
 
-```javascript
-fount.resolve('gimme').then((value) => { })
+### resolve
 
-// get the value for scope 'custom'
-fount.resolve('gimme', 'custom').then((value) => {  })
+Resolve a single dependency:
 
-// resolve multiple dependencies at once!
-fount.resolve([ 'one', 'two' ]).then((results) => {
-	// results is a hash, not an array
-})
+```typescript
+const port = await fount().resolve('port');
 
-// resolve multiple dependencies ACROSS containers
-fount.resolve([ 'a.one', 'b.two' ]).then((results) => {
-	// results is a hash, not an array
-})
+// With scope
+const value = await fount().resolve('config', 'myScope');
 ```
 
-### Injecting
-Injecting is how you get fount to apply resolved dependencies to a function. It can be used the same way as AMD's define, with the arguments specified as strings, or, with the argument names parsed from the call itself.
+### resolveAll
 
-```javascript
-// where 'a' and 'b' have been registered
-fount.inject([ 'a', 'b' ], (a, b) => { } );
+Resolve multiple dependencies at once:
 
-fount.inject((a, b) => { });
+```typescript
+const { host, port } = await fount().resolveAll(['host', 'port']);
 
-// within custom scope -- requires a and/or b to have been registered with 'scoped' lifecycle
-fount.inject([ 'a', 'b' ], (a, b) => {}, 'myScope' );
+// Across namespaces
+const results = await fount().resolveAll(['db.host', 'cache.host']);
+```
 
-fount.inject((a, b) => {}, 'myScope' );
+### inject
 
-// using keys across multiple containers
-fount.inject([ 'one.a', 'two.b' ], (a, b) => {} );
+Resolve dependencies and pass them to a function:
 
-// alternate support for multiple containers
-fount.inject((one_a, two_b) => {} );
+```typescript
+// With explicit dependency list
+const result = await fount().inject(['host', 'port'], (host, port) => {
+  return `${host}:${port}`;
+});
+
+// With inferred dependencies
+const result = await fount().inject((host, port) => {
+  return `${host}:${port}`;
+});
+
+// With scope
+const result = await fount().inject(['config'], (config) => {
+  return config.value;
+}, 'myScope');
+```
+
+### Deferred Resolution
+
+A key feature of fount is that async methods wait for dependencies to be registered:
+
+```typescript
+// Start resolving before the dependency exists
+const valuePromise = fount().resolve('laterValue');
+
+// Register the dependency later
+setTimeout(() => {
+  fount().register('laterValue', 42);
+}, 1000);
+
+// The promise resolves once the dependency is registered
+const value = await valuePromise; // 42
+```
+
+This also works with dependency chains:
+
+```typescript
+// Register factories that depend on unregistered values
+fount().registerFactory('doubled', ['base'], (base) => base * 2);
+fount().registerFactory('result', ['doubled'], (doubled) => doubled + 10);
+
+// Start resolution
+const resultPromise = fount().resolve('result');
+
+// Register the base value later
+setTimeout(() => {
+  fount().register('base', 5);
+}, 100);
+
+const result = await resultPromise; // 20 (5 * 2 + 10)
 ```
 
 ## Synchronous Methods
-These methods return a value immediately and assume that the dependencies involved do not contain promises. Remember: if a promise is encountered, it will result in errors/nonsense.
 
-### Getting
-As the name implies, `get` simply returns the value of the key from the container. It does still work like resolve in terms of plugging in dependency chains, but it does not resolve promises between dependency levels.
+These methods return values immediately and assume no promises in the dependency chain.
 
-```javascript
-// returns the value of gimme immediately
-let gimme = fount.get('gimme')
+> **Warning**: If a promise is encountered in the dependency chain, synchronous methods will not resolve it properly.
 
-// the value for scope 'custom'
-let scoped = fount.get('gimme', 'custom')
+### get
 
-// resolve multiple dependencies at once!
-let { one, two } = fount.get([ 'one', 'two' ])
+Get a dependency value synchronously:
 
-// resolve multiple dependencies ACROSS containers
-let hash = fount.get([ "a.one", "b.two" ])
+```typescript
+const port = fount().get('port');
+
+// With scope
+const value = fount().get('config', 'myScope');
+
+// Multiple values
+const { host, port } = fount().getAll(['host', 'port']);
 ```
 
-### Invoking
-Invoking is how you get fount to apply dependencies to a function without promise resolution. It can be used the same way as AMD's define, with the arguments specified as strings, or, with the argument names parsed from the call itself.
+### invoke
 
-Again: any promises encountered will result in odd behavior - write tests :)
-```javascript
-// where 'a' and 'b' have been registered
-fount.invoke([ 'a', 'b' ], (a, b) => {})
+Invoke a function with resolved dependencies synchronously:
 
-fount.invoke((a, b) => {})
+```typescript
+const result = fount().invoke(['host', 'port'], (host, port) => {
+  return `${host}:${port}`;
+});
 
-// within custom scope -- requires a and/or b to have been registered with 'scoped' lifecycle
-fount.invoke([ 'a', 'b' ], (a, b) => {}, 'myScope')
-
-fount.invoke(( a, b ) => {}, 'myScope')
-
-// using keys across multiple containers
-fount.invoke([ 'one.a', 'two.b' ], (a, b) => {})
-
-// alternate support for multiple containers
-fount.invoke(( one_a, two_b ) => {} )
+// With inferred dependencies
+const result = fount().invoke((host, port) => {
+  return `${host}:${port}`;
+});
 ```
 
-## Can Resolve
-To check whether fount is able to resolve a dependency ahead of time, use `canResolve`:
+## Checking Resolution
 
-```javascript
-fount.canResolve( 'key1' )
+Use `canResolve` to check if dependencies can be resolved without waiting:
 
-fount.canResolve([ 'key1', 'key2' ])
-```
+```typescript
+if (fount().canResolve('myKey')) {
+  const value = fount().get('myKey');
+}
 
-## Configuration
-Configuration of multiple containers, keys and values can be accomplished via a configuration hash passed to fount. The format of the hash is as follows:
-
-```javascript
-{
-	[containerName]: {
-		[keyName]: [value],
-		[keyName]: {
-			[scope]: [value]
-		}
-	}
+// Check multiple keys
+if (fount().canResolve(['key1', 'key2'])) {
+  const values = fount().getAll(['key1', 'key2']);
 }
 ```
 
-__example__
-```javascript
+## Configuration
+
+Configure multiple containers and values at once:
+
+```typescript
 fount({
-	default: {
-		a: 1,
-		b: function() {
-			return 2
-		}
-	},
-	other: {
-		c: { scoped: 3 },
-		d: { scoped: function() {
-				return 4
-			}
-		},
-		e: { static: 5 },
-		f: { factory: function() {
-				return 6
-			} }
-	}
-})
+  default: {
+    host: 'localhost',
+    port: 8080
+  },
+  database: {
+    host: 'db.example.com',
+    port: 5432,
+    pool: {
+      factory: () => createPool()
+    }
+  },
+  cache: {
+    ttl: 3600,
+    maxSize: {
+      scoped: () => calculateMaxSize()
+    }
+  }
+});
 ```
 
-## Key List
-Fount will return an array of all keys registered:
+Values can be:
+- Plain values (registered as static)
+- Objects with `factory` key (registered as factory lifecycle)
+- Objects with `scoped` key (registered as scoped lifecycle)
+- Objects with `static` key (registered as static lifecycle)
 
-```javascript
-// top level includes all namespaces
-fount.keys()
+## Utility Methods
 
-// limited by container
-fount('myContainer').keys()
+### Key Lists
+
+```typescript
+// All keys across all namespaces
+const allKeys = fount.allKeys();
+
+// Keys in a specific namespace
+const keys = fount('myNamespace').keys();
 ```
 
-## Purge
-Fount provides three different ways to clean up:
- * ejecting all keys and resolved scope values from all containers
- * ejecting all keys and resolved scope values from one container
- * removing all resolved scoped values from one container
+### Namespaces
 
-> Note: purge doesn't support the `_` or `.` delimited syntax for containers. When purging non-default containers, select the container first like in the examples below:
-
-```javascript
-// this is like starting from scratch:
-fount.purgeAll()
-
-// remove all values for the default container's custom scope
-// this does not remove the keys, just their resolved values
-fount.purgeScope('custom')
-
-// eject all keys from the default container
-fount.purge()
-
-// remove all values for the myContainer's custom scope
-fount('myContainer').purgeScope('custom')
-
-// eject all keys from myContainer
-fount('myContainer').purge()
+```typescript
+const namespaces = fount.namespaces();
 ```
 
-## Diagnostic
-Right now this is pretty weak, but if you call `log`, Fount will dump the containers and scopes out so you can see what keys are present. Got ideas for more useful ways to troubleshoot? I'd love a PR :smile:!
+### Purging
 
-## Tests & CI Mode
+```typescript
+// Remove everything
+fount.purgeAll();
 
-* `npm test` runs the tests once
-* `npm run coverage` gets a coverage report
-* `npm run continuous` runs mocha in watch mode
-* `npm run release` will cut a new standard version, update the changelog and tag the last commit.
+// Remove all keys from the default namespace
+fount().purge();
+
+// Remove all keys from a specific namespace
+fount('myNamespace').purge();
+```
+
+### Diagnostics
+
+```typescript
+// Log the current state of all containers
+fount.log();
+```
+
+## TypeScript Support
+
+Fount is written in TypeScript and exports its types:
+
+```typescript
+import { fount, Fount, ContainerApi } from 'fount';
+
+// The main fount export
+const f: Fount = fount;
+
+// Container API returned when calling fount()
+const container: ContainerApi = fount();
+```
+
+## Testing
+
+```bash
+# Run tests once
+npm test
+
+# Run tests in watch mode
+npm run test:watch
+```

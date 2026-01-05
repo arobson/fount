@@ -4,9 +4,10 @@
   "description": "A source from which dependencies flow",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
+  "type": "module",
   "exports": {
     ".": {
-      "require": "./dist/index.js",
+      "import": "./dist/index.js",
       "types": "./dist/index.d.ts"
     }
   },
@@ -17,8 +18,8 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "lint": "semistandard --ext .js,.ts",
-    "lint-fix": "semistandard --fix",
+    "lint": "eslint --ext .ts",
+    "lint-fix": "eslint --ext .ts --fix",
     "pretest": "npm run lint && npm run build",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -41,11 +42,12 @@
   },
   "homepage": "https://github.com/arobson/fount",
   "engines": {
-    "node": ">=18"
+    "node": ">=22"
   },
   "dependencies": {
     "debug": "^4.3.1",
-    "fauxdash": "^1.8.3"
+    "eslint-import-resolver-node": "^0.3.9",
+    "fauxdash": "^1.8.6"
   },
   "semistandard": {
     "parser": "@typescript-eslint/parser",
@@ -64,6 +66,7 @@
       "after",
       "afterEach",
       "before",
+      "beforeAll",
       "beforeEach",
       "describe",
       "expect",
@@ -72,11 +75,12 @@
     ]
   },
   "devDependencies": {
+    "@types/debug": "^4.1.12",
     "@types/node": "^20.11.30",
     "@typescript-eslint/eslint-plugin": "^7.6.0",
     "@typescript-eslint/parser": "^7.6.0",
+    "eslint": "^8.57.1",
     "node-flakes": "^2.1.0",
-    "semistandard": "^17.0.0",
     "sinon": "^17.0.1",
     "standard-version": "^9.5.0",
     "typescript": "^5.4.5",
