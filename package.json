@@ -1,6 +1,6 @@
 {
   "name": "fount",
-  "version": "1.1.5",
+  "version": "1.2.0",
   "description": "A source from which dependencies flow",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

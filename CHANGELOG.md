@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [1.2.0](https://github.com/arobson/fount/compare/v1.1.5...v1.2.0) (2026-01-31)
+
+
+### Features
+
+* migrate to TypeScript with strict mode enabled ([b8044b1](https://github.com/arobson/fount/commit/b8044b186a583a021359b50518c6371a48ed95b1))
+
 ### [1.1.5](https://github.com/arobson/fount/compare/v1.1.3...v1.1.5) (2021-01-30)
 
 
